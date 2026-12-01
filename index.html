@@ -1,0 +1,1334 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>AR ซูเปอร์มาร์เก็ต 3D แสนสนุก - เกมแคชเชียร์สำหรับเด็ก ป.3</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/tone/14.8.49/Tone.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <!-- MediaPipe Hands สำหรับตรวจจับการเคลื่อนไหวของมือ -->
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js" crossorigin="anonymous"></script>
+    <!-- ฟอนต์สำหรับเด็ก อ่านง่าย หัวกลม ชัดเจน (Mali & Prompt) -->
+    <link href="https://fonts.googleapis.com/css2?family=Mali:wght@500;600;700&family=Prompt:wght@500;600;700;800&display=swap" rel="stylesheet">
+    <style>
+        body {
+            font-family: 'Mali', 'Prompt', sans-serif;
+            overflow: hidden;
+            touch-action: manipulation;
+            user-select: none;
+            background-color: #0f172a;
+        }
+
+        /* AR & 3D Viewport */
+        #ar-viewport {
+            position: relative;
+            width: 100vw;
+            height: 100vh;
+            overflow: hidden;
+        }
+
+        /* กล้อง AR ด้านหลังสุด */
+        #camera-feed {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            object-fit: cover;
+            transform: scaleX(-1);
+            z-index: 1;
+            opacity: 0.45; /* ผสมผสานกล้อง AR เข้ากับฉากซูเปอร์มาร์เก็ต 3D */
+        }
+
+        /* ฉากซูเปอร์มาร์เก็ต 3D เต็มหน้าจอ */
+        #three-canvas {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            z-index: 2;
+            pointer-events: none;
+        }
+
+        /* แคนวาสวาดเส้นโครงสร้างมือ AR */
+        #hand-canvas {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            z-index: 25;
+            pointer-events: none;
+        }
+
+        /* สไตล์ธนบัตรไทย 3D สีสดใส อ่านง่ายสำหรับเด็ก */
+        .banknote {
+            transition: transform 0.15s cubic-bezier(0.34, 1.56, 0.64, 1), box-shadow 0.15s;
+            position: relative;
+            overflow: hidden;
+            border: 3px solid rgba(255,255,255,0.85);
+            box-shadow: 0 6px 0 rgba(0,0,0,0.35), 0 10px 15px rgba(0,0,0,0.3);
+            text-shadow: 0 2px 3px rgba(0,0,0,0.5);
+        }
+        .banknote::after {
+            content: '';
+            position: absolute;
+            top: 0; left: 20%; width: 10%; height: 100%;
+            background: linear-gradient(90deg, transparent, rgba(255,255,255,0.45), transparent);
+        }
+        .banknote:active, .hand-hovered {
+            transform: scale(1.12) translateY(-6px) !important;
+            box-shadow: 0 14px 28px rgba(250, 204, 21, 0.9) !important;
+            outline: 4px solid #fde047;
+            z-index: 30;
+        }
+
+        .note-20 { background: linear-gradient(135deg, #22c55e, #15803d); color: #ffffff; }
+        .note-50 { background: linear-gradient(135deg, #3b82f6, #1d4ed8); color: #ffffff; }
+        .note-100 { background: linear-gradient(135deg, #ef4444, #b91c1c); color: #ffffff; }
+        .note-500 { background: linear-gradient(135deg, #a855f7, #7e22ce); color: #ffffff; }
+        .note-1000 { background: linear-gradient(135deg, #d97706, #92400e); color: #ffffff; }
+
+        /* สไตล์เหรียญไทย (25 สต., 50 สต., 1, 2, 5, 10 บาท) */
+        .coin {
+            border-radius: 9999px;
+            transition: transform 0.15s cubic-bezier(0.34, 1.56, 0.64, 1), box-shadow 0.15s;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            font-weight: 800;
+            aspect-ratio: 1 / 1;
+            flex-shrink: 0;
+            box-shadow: inset 0 3px 6px rgba(255,255,255,0.85), 0 5px 0 rgba(0,0,0,0.35), 0 8px 12px rgba(0,0,0,0.3);
+        }
+        .coin:active, .coin.hand-hovered {
+            transform: scale(1.18) translateY(-5px) !important;
+            outline: 4px solid #fde047;
+            z-index: 30;
+        }
+        .coin-satang { background: radial-gradient(circle at 30% 30%, #fbbf24, #b45309); color: #ffffff; border: 3px solid #fef08a; text-shadow: 0 1px 2px rgba(0,0,0,0.5); }
+        .coin-1 { background: radial-gradient(circle at 30% 30%, #ffffff, #94a3b8); color: #0f172a; border: 3px solid #f1f5f9; }
+        .coin-2 { background: radial-gradient(circle at 30% 30%, #fef08a, #eab308); color: #422006; border: 3px solid #fef9c3; }
+        .coin-5 { background: radial-gradient(circle at 30% 30%, #f8fafc, #64748b); color: #0f172a; border: 4px solid #d97706; }
+        /* เหรียญ 10 บาท สองสี */
+        .coin-10 { 
+            background: radial-gradient(circle, #facc15 0%, #ca8a04 54%, #e2e8f0 58%, #94a3b8 100%); 
+            color: #1e1b4b; 
+            border: 3px solid #ffffff;
+            text-shadow: 0 1px 0 rgba(255,255,255,0.8);
+        }
+
+        /* สายพานเลื่อนสินค้า */
+        .conveyor-belt {
+            background: repeating-linear-gradient(
+                90deg,
+                #1e293b 0px,
+                #1e293b 26px,
+                #334155 26px,
+                #334155 30px
+            );
+            box-shadow: inset 0 6px 14px rgba(0,0,0,0.75);
+        }
+
+        @keyframes popItem {
+            0% { transform: scale(0) rotate(-15deg) translateY(-25px); opacity: 0; }
+            75% { transform: scale(1.1) rotate(3deg) translateY(0); }
+            100% { transform: scale(1) rotate(0deg) translateY(0); opacity: 1; }
+        }
+        .item-pop {
+            animation: popItem 0.45s cubic-bezier(0.34, 1.56, 0.64, 1) forwards;
+        }
+
+        /* เคอร์เซอร์มือเสมือนขนาดใหญ่เห็นชัด */
+        #virtual-hand-cursor {
+            position: fixed;
+            width: 64px;
+            height: 64px;
+            border-radius: 50%;
+            border: 4px solid #fde047;
+            background: radial-gradient(circle, rgba(253, 224, 71, 0.45), rgba(253, 224, 71, 0.1));
+            box-shadow: 0 0 25px rgba(253, 224, 71, 0.8);
+            transform: translate(-50%, -50%);
+            pointer-events: none;
+            z-index: 60;
+            display: none;
+            align-items: center;
+            justify-content: center;
+            transition: width 0.1s, height 0.1s, background-color 0.1s;
+        }
+        #virtual-hand-cursor.pinching {
+            width: 38px;
+            height: 38px;
+            background: rgba(34, 197, 94, 0.9);
+            border-color: #86efac;
+            box-shadow: 0 0 30px rgba(34, 197, 94, 1);
+        }
+    </style>
+</head>
+<body class="text-slate-900">
+
+    <!-- หน้าจอเริ่มต้นแสนน่ารัก -->
+    <div id="start-modal" class="fixed inset-0 z-50 bg-slate-950/85 backdrop-blur-md flex items-center justify-center p-4">
+        <div class="bg-white rounded-[2rem] max-w-xl w-full p-6 sm:p-8 shadow-2xl text-center border-4 border-amber-400">
+            <div class="w-24 h-24 bg-gradient-to-tr from-amber-400 to-orange-400 text-white rounded-3xl flex items-center justify-center mx-auto mb-4 text-6xl shadow-lg">
+                🏪
+            </div>
+            <span class="inline-block px-4 py-1.5 rounded-full bg-emerald-100 text-emerald-800 text-sm sm:text-base font-bold mb-2">
+                ✨ เกมฝึกคิดเลขและทอนเงิน 3D ✨
+            </span>
+            <h1 class="text-3xl sm:text-4xl font-extrabold text-slate-900 mb-3">แคชเชียร์ซูเปอร์มาร์เก็ต AR</h1>
+            <p class="text-slate-700 text-base sm:text-lg mb-5 leading-relaxed font-medium">
+                มาเป็นพนักงานคิดเงินสุดเก่ง! รอลูกค้าวางของบนสายพาน กดสแกนสินค้า รวมราคา แล้วหยิบแบงก์กับเหรียญทอนเงินให้ครบเป๊ะเลยนะ!
+            </p>
+            
+            <div class="bg-sky-50 border-2 border-sky-200 rounded-2xl p-4 mb-6 text-left text-sm sm:text-base text-slate-800 space-y-2 font-medium">
+                <p class="font-extrabold text-sky-700 text-base sm:text-lg">🖐️ วิธีเล่นง่ายๆ ด้วยมือของเรา:</p>
+                <p>1️⃣ ยกมือขึ้นหน้ากล้อง จะเห็นวงกลมสีเหลืองขยับตามมือ</p>
+                <p>2️⃣ <b>จีบนิ้วโป้งกับนิ้วชี้แตะกัน</b> เพื่อกดสแกนของและหยิบเงินทอน</p>
+                <p>3️⃣ ถ้าหยิบเงินทอนเกิน กดปุ่ม <b>"ยกเลิกใบ/เหรียญล่าสุด"</b> ได้ทันที</p>
+            </div>
+
+            <div class="flex flex-col gap-3">
+                <button id="btn-start-ar" class="w-full py-4 px-6 bg-gradient-to-r from-emerald-500 to-green-500 hover:from-emerald-400 hover:to-green-400 text-white font-extrabold rounded-2xl shadow-lg shadow-emerald-500/30 transition transform active:scale-95 text-xl">
+                    📷 เปิดกล้อง AR เริ่มเล่นเลย!
+                </button>
+                <button id="btn-start-sim" class="w-full py-3 px-4 bg-amber-100 hover:bg-amber-200 text-amber-900 font-bold rounded-2xl border-2 border-amber-300 transition text-base">
+                    👆 เล่นแบบแตะหน้าจอ / ใช้เมาส์คลิก
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- พื้นที่เกมหลัก -->
+    <div id="ar-viewport">
+        <!-- วิดีโอกล้องจริง -->
+        <video id="camera-feed" autoplay playsinline muted></video>
+        <!-- แคนวาสฉากซูเปอร์มาร์เก็ต 3D และตัวละครลูกค้า 3D -->
+        <canvas id="three-canvas"></canvas>
+        <!-- แคนวาสวาดเส้นโครงร่างมือ -->
+        <canvas id="hand-canvas"></canvas>
+
+        <!-- เคอร์เซอร์มือเสมือน -->
+        <div id="virtual-hand-cursor">
+            <span class="text-2xl">🖐️</span>
+        </div>
+
+        <!-- HUD ด้านบน (ตัวหนังสือใหญ่ อ่านง่าย) -->
+        <div class="relative z-20 flex flex-wrap justify-between items-start gap-2 p-3 sm:p-4 pointer-events-none">
+            <div class="bg-white/95 backdrop-blur-md text-slate-900 px-5 py-2.5 rounded-2xl border-4 border-amber-400 shadow-xl flex items-center gap-4 pointer-events-auto">
+                <div class="flex items-center gap-2">
+                    <span class="text-3xl">⭐</span>
+                    <div>
+                        <div class="text-xs sm:text-sm font-bold text-slate-500">ลูกค้าที่บริการ</div>
+                        <div class="text-xl sm:text-2xl font-extrabold text-emerald-600"><span id="score-customers">0</span> คน</div>
+                    </div>
+                </div>
+                <div class="h-10 w-0.5 bg-slate-200"></div>
+                <div>
+                    <div class="text-xs sm:text-sm font-bold text-slate-500">ขายได้ทั้งหมด</div>
+                    <div class="text-xl sm:text-2xl font-extrabold text-amber-600">฿<span id="score-sales">0.00</span></div>
+                </div>
+            </div>
+
+            <!-- สถานะกล้องและมือ -->
+            <div class="flex flex-col items-end gap-1.5 pointer-events-auto">
+                <div class="bg-emerald-500 text-white px-4 py-1.5 rounded-2xl font-extrabold text-sm sm:text-base shadow-lg border-2 border-white">
+                    🏪 ช่องคิดเงินที่ 1 (เปิดให้บริการ)
+                </div>
+                <div id="hand-status-badge" class="bg-white/95 backdrop-blur-md text-sm sm:text-base font-bold text-slate-800 px-4 py-1.5 rounded-full border-2 border-sky-400 flex items-center gap-2 shadow-md">
+                    <span id="hand-dot" class="w-3 h-3 rounded-full bg-amber-400 animate-pulse"></span>
+                    <span id="hand-status-text">กำลังเตรียมกล้อง...</span>
+                </div>
+            </div>
+        </div>
+
+        <!-- พื้นที่กลางและล่าง: กล่องคำพูดลูกค้า 3D + เค้าท์เตอร์คิดเงิน -->
+        <div class="relative z-10 flex flex-col justify-between h-[calc(100vh-88px)] pb-2 sm:pb-4 px-2 sm:px-6">
+            
+            <!-- กล่องคำพูดลูกค้าตัวใหญ่ (ลอยอยู่ข้างบนตัวละคร 3D) -->
+            <div class="flex-1 flex flex-col items-center justify-start pt-1 sm:pt-2 pointer-events-none">
+                <div id="customer-bubble" class="bg-white/95 backdrop-blur-md px-6 py-3 rounded-3xl shadow-2xl border-4 border-sky-400 text-center max-w-xl relative">
+                    <div id="customer-name-tag" class="inline-block bg-sky-500 text-white text-xs sm:text-sm font-extrabold px-3 py-0.5 rounded-full mb-1">
+                        ลูกค้าใจดี
+                    </div>
+                    <p id="customer-speech" class="text-lg sm:text-2xl font-extrabold text-slate-900 leading-snug">
+                        สวัสดีครับ กำลังวางสินค้าบนสายพานนะครับ...
+                    </p>
+                </div>
+            </div>
+
+            <!-- เค้าท์เตอร์วางสินค้าและเครื่อง POS (ด้านล่าง) -->
+            <div class="relative z-20 w-full max-w-6xl mx-auto grid grid-cols-1 lg:grid-cols-12 gap-3 items-end">
+                
+                <!-- ฝั่งซ้าย: สายพานวางสินค้าของลูกค้า (5 คอลัมน์) -->
+                <div class="lg:col-span-5 bg-white/95 backdrop-blur-md rounded-3xl p-3.5 sm:p-4 border-4 border-sky-400 shadow-2xl">
+                    <div class="flex justify-between items-center mb-2">
+                        <span class="text-base sm:text-lg font-extrabold text-slate-800 flex items-center gap-1.5">
+                            <span>🛒</span> สินค้าบนสายพาน
+                        </span>
+                        <span id="scan-progress" class="text-sm sm:text-base font-extrabold bg-sky-100 px-3.5 py-1 rounded-full text-sky-800 border-2 border-sky-300">
+                            0/0 ชิ้น
+                        </span>
+                    </div>
+                    <div id="counter-items" class="conveyor-belt grid grid-cols-3 gap-2 min-h-[115px] sm:min-h-[145px] p-2.5 rounded-2xl border-2 border-slate-600 items-center justify-items-center">
+                        <!-- สินค้าจะปรากฏทีละชิ้นเมื่อลูกค้า 3D วางลง -->
+                    </div>
+                </div>
+
+                <!-- ฝั่งขวา: เครื่องคิดเงิน POS & ลิ้นชักเงินทอน (7 คอลัมน์) -->
+                <div class="lg:col-span-7 bg-white/95 backdrop-blur-md rounded-3xl p-3.5 sm:p-4 shadow-2xl border-4 border-amber-400 flex flex-col gap-2.5">
+                    
+                    <!-- หน้าจอแสดงตัวเลข POS ขนาดใหญ่ อ่านง่ายชัดเจน -->
+                    <div class="bg-slate-900 rounded-2xl p-3 grid grid-cols-3 gap-2 border-4 border-slate-700 shadow-inner text-center">
+                        <div class="border-r-2 border-slate-700 pr-1">
+                            <div class="text-xs sm:text-sm font-bold text-emerald-300">1. ราคาสินค้ารวม</div>
+                            <div class="text-xl sm:text-3xl font-extrabold text-emerald-400 truncate">฿<span id="pos-total">0.00</span></div>
+                        </div>
+                        <div class="border-r-2 border-slate-700 pr-1">
+                            <div class="text-xs sm:text-sm font-bold text-sky-300">2. ลูกค้าจ่ายเงิน</div>
+                            <div class="text-xl sm:text-3xl font-extrabold text-sky-400 truncate">฿<span id="pos-paid">0.00</span></div>
+                        </div>
+                        <div>
+                            <div class="text-xs sm:text-sm font-bold text-amber-300">3. เงินที่ต้องทอน</div>
+                            <div class="text-xl sm:text-3xl font-extrabold text-amber-400 truncate">฿<span id="pos-change-due">0.00</span></div>
+                        </div>
+                    </div>
+
+                    <!-- ขั้นตอนกดรวมราคาสินค้า -->
+                    <div id="step-total-panel" class="flex flex-col sm:flex-row items-center justify-between gap-2.5 bg-amber-50 p-3 rounded-2xl border-2 border-amber-300">
+                        <div class="text-sm sm:text-base text-slate-800 font-bold text-center sm:text-left">
+                            <span id="instruction-text">รอลูกค้าวางของแล้วกดสแกนให้ครบทุกชิ้นนะ!</span>
+                        </div>
+                        <button id="btn-calc-total" disabled class="interactive-target w-full sm:w-auto px-6 py-3 bg-gradient-to-r from-emerald-500 to-green-500 disabled:from-slate-300 disabled:to-slate-300 disabled:text-slate-500 text-white font-extrabold rounded-2xl shadow-lg transition text-base sm:text-lg whitespace-nowrap">
+                            🧾 กดรวมราคาสินค้า
+                        </button>
+                    </div>
+
+                    <!-- ลิ้นชักธนบัตรและเหรียญ -->
+                    <div id="cash-drawer-panel" class="hidden flex-col gap-2.5">
+                        <!-- แถบแสดงยอดทอนปัจจุบัน + ปุ่มยกเลิกใบล่าสุด + ปุ่มล้าง + ปุ่มยืนยัน -->
+                        <div class="flex flex-wrap justify-between items-center gap-2 bg-amber-100 px-3.5 py-2 rounded-2xl border-2 border-amber-400">
+                            <div class="text-sm sm:text-base font-extrabold text-slate-900">
+                                เงินทอนที่หยิบแล้ว: <span class="text-xl sm:text-2xl font-extrabold text-rose-600">฿<span id="current-change-given">0.00</span></span>
+                            </div>
+                            <div class="flex flex-wrap gap-1.5">
+                                <button id="btn-undo-change" class="interactive-target px-3 py-2 bg-amber-500 hover:bg-amber-400 text-white text-xs sm:text-sm font-extrabold rounded-xl shadow transition">
+                                    ↩️ ยกเลิกใบ/เหรียญล่าสุด
+                                </button>
+                                <button id="btn-clear-change" class="interactive-target px-3 py-2 bg-rose-500 hover:bg-rose-400 text-white text-xs sm:text-sm font-extrabold rounded-xl shadow transition">
+                                    🗑️ ล้างใหม่
+                                </button>
+                                <button id="btn-confirm-change" class="interactive-target px-4 py-2 bg-emerald-600 hover:bg-emerald-500 text-white text-sm sm:text-base font-extrabold rounded-xl shadow-md transition">
+                                    ✅ ยืนยันทอนเงิน
+                                </button>
+                            </div>
+                        </div>
+
+                        <!-- แถวธนบัตร 20, 50, 100, 500, 1000 บาท -->
+                        <div class="grid grid-cols-5 gap-2">
+                            <button data-val="20" data-label="แบงก์ 20 บาท" class="cash-btn interactive-target banknote note-20 py-2.5 sm:py-3 rounded-2xl font-extrabold text-base sm:text-xl">
+                                ฿20
+                            </button>
+                            <button data-val="50" data-label="แบงก์ 50 บาท" class="cash-btn interactive-target banknote note-50 py-2.5 sm:py-3 rounded-2xl font-extrabold text-base sm:text-xl">
+                                ฿50
+                            </button>
+                            <button data-val="100" data-label="แบงก์ 100 บาท" class="cash-btn interactive-target banknote note-100 py-2.5 sm:py-3 rounded-2xl font-extrabold text-base sm:text-xl">
+                                ฿100
+                            </button>
+                            <button data-val="500" data-label="แบงก์ 500 บาท" class="cash-btn interactive-target banknote note-500 py-2.5 sm:py-3 rounded-2xl font-extrabold text-base sm:text-xl">
+                                ฿500
+                            </button>
+                            <button data-val="1000" data-label="แบงก์ 1,000 บาท" class="cash-btn interactive-target banknote note-1000 py-2.5 sm:py-3 rounded-2xl font-extrabold text-sm sm:text-lg">
+                                ฿1,000
+                            </button>
+                        </div>
+
+                        <!-- แถวเหรียญ 25 สต., 50 สต., 1 บาท, 2 บาท, 5 บาท, 10 บาท (เรียงขนาดจากเล็กสุดไปใหญ่สุดตามจริง) -->
+                        <div class="flex items-center justify-around gap-1 sm:gap-2 py-2 bg-slate-100 rounded-2xl px-2 border-2 border-slate-300">
+                            <button data-val="0.25" data-label="เหรียญ 25 สตางค์" class="cash-btn interactive-target coin coin-satang w-[36px] h-[36px] sm:w-[40px] sm:h-[40px] text-[11px] sm:text-xs">
+                                <span class="leading-none">25</span><span class="text-[8px] sm:text-[9px] leading-none">สต.</span>
+                            </button>
+                            <button data-val="0.50" data-label="เหรียญ 50 สตางค์" class="cash-btn interactive-target coin coin-satang w-[42px] h-[42px] sm:w-[46px] sm:h-[46px] text-xs sm:text-sm">
+                                <span class="leading-none">50</span><span class="text-[9px] sm:text-[10px] leading-none">สต.</span>
+                            </button>
+                            <button data-val="1" data-label="เหรียญ 1 บาท" class="cash-btn interactive-target coin coin-1 w-[46px] h-[46px] sm:w-[52px] sm:h-[52px] text-sm sm:text-base">
+                                ฿1
+                            </button>
+                            <button data-val="2" data-label="เหรียญ 2 บาท" class="cash-btn interactive-target coin coin-2 w-[51px] h-[51px] sm:w-[58px] sm:h-[58px] text-sm sm:text-base">
+                                ฿2
+                            </button>
+                            <button data-val="5" data-label="เหรียญ 5 บาท" class="cash-btn interactive-target coin coin-5 w-[56px] h-[56px] sm:w-[64px] sm:h-[64px] text-base sm:text-lg">
+                                ฿5
+                            </button>
+                            <button data-val="10" data-label="เหรียญ 10 บาท" class="cash-btn interactive-target coin coin-10 w-[62px] h-[62px] sm:w-[70px] sm:h-[70px] text-base sm:text-xl">
+                                ฿10
+                            </button>
+                        </div>
+                    </div>
+
+                </div>
+            </div>
+        </div>
+
+        <!-- กล่องแจ้งเตือนผลลัพธ์ขนาดใหญ่ อ่านง่าย -->
+        <div id="feedback-banner" class="fixed top-24 left-1/2 -translate-x-1/2 z-50 px-7 py-4 rounded-3xl font-extrabold text-white shadow-2xl transition-all duration-300 opacity-0 pointer-events-none scale-90 text-center text-base sm:text-xl border-4 border-white">
+        </div>
+    </div>
+
+    <script>
+        /**
+         * ระบบเสียงเอฟเฟกต์ด้วย Tone.js
+         */
+        const SoundFX = {
+            initialized: false,
+            synth: null,
+            init() {
+                if (this.initialized) return;
+                Tone.start();
+                this.synth = new Tone.PolySynth(Tone.Synth).toDestination();
+                this.synth.volume.value = -8;
+                this.initialized = true;
+            },
+            playPlaceItem() {
+                this.init();
+                this.synth.triggerAttackRelease("G4", "32n");
+            },
+            playBeep() {
+                this.init();
+                this.synth.triggerAttackRelease("C6", "32n");
+            },
+            playCashRegister() {
+                this.init();
+                const now = Tone.now();
+                this.synth.triggerAttackRelease("E5", "16n", now);
+                this.synth.triggerAttackRelease("B5", "8n", now + 0.08);
+            },
+            playCoin() {
+                this.init();
+                this.synth.triggerAttackRelease("G6", "32n");
+            },
+            playUndo() {
+                this.init();
+                this.synth.triggerAttackRelease("A4", "32n");
+            },
+            playSuccess() {
+                this.init();
+                const now = Tone.now();
+                this.synth.triggerAttackRelease("C5", "16n", now);
+                this.synth.triggerAttackRelease("E5", "16n", now + 0.1);
+                this.synth.triggerAttackRelease("G5", "16n", now + 0.2);
+                this.synth.triggerAttackRelease("C6", "8n", now + 0.3);
+            },
+            playError() {
+                this.init();
+                const now = Tone.now();
+                this.synth.triggerAttackRelease("F3", "16n", now);
+                this.synth.triggerAttackRelease("D3", "8n", now + 0.12);
+            }
+        };
+
+        /**
+         * ระบบฉากซูเปอร์มาร์เก็ต 3D และตัวละครลูกค้า 3D ขนาดใหญ่ (Three.js)
+         */
+        const Supermarket3D = {
+            scene: null,
+            camera: null,
+            renderer: null,
+            customerGroup: null,
+            rightArmGroup: null,
+            leftArmGroup: null,
+            headGroup: null,
+            targetZ: 1.4,
+            currentZ: 6.5,
+            isWalkingIn: false,
+            isWalkingOut: false,
+            armReachAnim: 0,
+            clock: new THREE.Clock(),
+
+            init() {
+                const canvas = document.getElementById('three-canvas');
+                this.scene = new THREE.Scene();
+                // หมอกสีฟ้าพาสเทลอ่อนๆ เพิ่มมิติความลึกแบบห้างสรรพสินค้า
+                this.scene.fog = new THREE.FogExp2(0x1e293b, 0.032);
+
+                this.camera = new THREE.PerspectiveCamera(48, window.innerWidth / window.innerHeight, 0.1, 100);
+                // มุมมองพนักงานแคชเชียร์มองไปที่ลูกค้าตัวใหญ่หน้าเค้าท์เตอร์
+                this.camera.position.set(0, 2.35, 4.4);
+                this.camera.lookAt(0, 1.85, 0);
+
+                this.renderer = new THREE.WebGLRenderer({ canvas, alpha: true, antialias: true });
+                this.renderer.setSize(window.innerWidth, window.innerHeight);
+                this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+                this.renderer.shadowMap.enabled = true;
+
+                // แสงไฟในซูเปอร์มาร์เก็ตสว่างสดใส
+                const ambientLight = new THREE.AmbientLight(0xffffff, 0.85);
+                this.scene.add(ambientLight);
+
+                const dirLight = new THREE.DirectionalLight(0xfffbeb, 0.9);
+                dirLight.position.set(4, 9, 6);
+                dirLight.castShadow = true;
+                this.scene.add(dirLight);
+
+                const rimLight = new THREE.PointLight(0x38bdf8, 0.8, 18);
+                rimLight.position.set(-4, 4, -2);
+                this.scene.add(rimLight);
+
+                this.buildSupermarketEnvironment();
+                this.buildCustomerModel(0x3b82f6, 0xfde047);
+
+                window.addEventListener('resize', () => {
+                    this.camera.aspect = window.innerWidth / window.innerHeight;
+                    this.camera.updateProjectionMatrix();
+                    this.renderer.setSize(window.innerWidth, window.innerHeight);
+                });
+            },
+
+            buildSupermarketEnvironment() {
+                // 1. พื้นกระเบื้องซูเปอร์มาร์เก็ตมันวาว
+                const floorGeo = new THREE.PlaneGeometry(30, 30);
+                const floorMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.3, metalness: 0.1 });
+                const floor = new THREE.Mesh(floorGeo, floorMat);
+                floor.rotation.x = -Math.PI / 2;
+                floor.receiveShadow = true;
+                this.scene.add(floor);
+
+                // 2. เค้าท์เตอร์แคชเชียร์ 3D ด้านหน้า
+                const counterGeo = new THREE.BoxGeometry(5.2, 1.25, 1.1);
+                const counterMat = new THREE.MeshStandardMaterial({ color: 0x0ea5e9, roughness: 0.4 });
+                const counter = new THREE.Mesh(counterGeo, counterMat);
+                counter.position.set(0, 0.62, 2.2);
+                counter.receiveShadow = true;
+                this.scene.add(counter);
+
+                // ท็อปเค้าท์เตอร์สีขาวสะอาด
+                const topGeo = new THREE.BoxGeometry(5.3, 0.12, 1.2);
+                const topMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.2 });
+                const counterTop = new THREE.Mesh(topGeo, topMat);
+                counterTop.position.set(0, 1.28, 2.2);
+                this.scene.add(counterTop);
+
+                // 3. ชั้นวางสินค้า 3D สุดอลังการด้านซ้าย-ขวา และด้านหลัง
+                const shelfColors = [0xef4444, 0xf59e0b, 0x10b981, 0x3b82f6, 0xa855f7, 0xec4899];
+                const createShelf = (x, z, rotY) => {
+                    const shelfGroup = new THREE.Group();
+                    // โครงชั้นวาง
+                    const frameGeo = new THREE.BoxGeometry(3.6, 3.8, 0.7);
+                    const frameMat = new THREE.MeshStandardMaterial({ color: 0x1e293b });
+                    const frame = new THREE.Mesh(frameGeo, frameMat);
+                    frame.position.y = 1.9;
+                    shelfGroup.add(frame);
+
+                    // กล่องสินค้าสีสันสดใสเรียงเต็มชั้น
+                    for (let row = 0; row < 4; row++) {
+                        for (let col = -3; col <= 3; col++) {
+                            const boxGeo = new THREE.BoxGeometry(0.38, 0.48, 0.42);
+                            const color = shelfColors[(row + Math.abs(col)) % shelfColors.length];
+                            const boxMat = new THREE.MeshStandardMaterial({ color, roughness: 0.4 });
+                            const box = new THREE.Mesh(boxGeo, boxMat);
+                            box.position.set(col * 0.46, 0.65 + row * 0.85, 0.22);
+                            shelfGroup.add(box);
+                        }
+                    }
+                    shelfGroup.position.set(x, 0, z);
+                    shelfGroup.rotation.y = rotY;
+                    this.scene.add(shelfGroup);
+                };
+
+                createShelf(-4.2, -1.2, 0.45);
+                createShelf(4.2, -1.2, -0.45);
+                createShelf(-2.4, -4.8, 0.1);
+                createShelf(2.4, -4.8, -0.1);
+
+                // 4. ป้ายไฟนีออนบนเพดานห้าง
+                for (let i = -2; i <= 2; i++) {
+                    const lightBarGeo = new THREE.BoxGeometry(1.8, 0.12, 0.35);
+                    const lightBarMat = new THREE.MeshBasicMaterial({ color: 0xe0f2fe });
+                    const lightBar = new THREE.Mesh(lightBarGeo, lightBarMat);
+                    lightBar.position.set(i * 2.4, 4.8, -1.5);
+                    this.scene.add(lightBar);
+                }
+            },
+
+            buildCustomerModel(shirtColor, hairColor) {
+                if (this.customerGroup) {
+                    this.scene.remove(this.customerGroup);
+                }
+
+                this.customerGroup = new THREE.Group();
+
+                // ลำตัวขนาดใหญ่ น่ารักแบบตัวการ์ตูน 3D (Chibi/Stylized)
+                const torsoGeo = new THREE.CylinderGeometry(0.55, 0.68, 1.35, 24);
+                const torsoMat = new THREE.MeshStandardMaterial({ color: shirtColor, roughness: 0.5 });
+                const torso = new THREE.Mesh(torsoGeo, torsoMat);
+                torso.position.y = 1.15;
+                torso.castShadow = true;
+                this.customerGroup.add(torso);
+
+                // ปกเสื้อสีขาว
+                const collarGeo = new THREE.TorusGeometry(0.32, 0.08, 12, 24);
+                const collarMat = new THREE.MeshStandardMaterial({ color: 0xffffff });
+                const collar = new THREE.Mesh(collarGeo, collarMat);
+                collar.rotation.x = Math.PI / 2;
+                collar.position.y = 1.82;
+                this.customerGroup.add(collar);
+
+                // กลุ่มศีรษะขนาดใหญ่เห็นหน้าชัด
+                this.headGroup = new THREE.Group();
+                this.headGroup.position.y = 2.42;
+
+                const skinMat = new THREE.MeshStandardMaterial({ color: 0xffedd5, roughness: 0.5 });
+                const headGeo = new THREE.SphereGeometry(0.62, 32, 32);
+                const head = new THREE.Mesh(headGeo, skinMat);
+                head.castShadow = true;
+                this.headGroup.add(head);
+
+                // ทรงผมน่ารัก
+                const hairGeo = new THREE.SphereGeometry(0.65, 32, 32, 0, Math.PI * 2, 0, Math.PI * 0.55);
+                const hairMat = new THREE.MeshStandardMaterial({ color: hairColor, roughness: 0.6 });
+                const hair = new THREE.Mesh(hairGeo, hairMat);
+                hair.rotation.x = -0.25;
+                hair.position.y = 0.05;
+                this.headGroup.add(hair);
+
+                // ดวงตากลมโตเป็นประกาย
+                const eyeGeo = new THREE.SphereGeometry(0.085, 16, 16);
+                const eyeMat = new THREE.MeshBasicMaterial({ color: 0x0f172a });
+                const sparkleGeo = new THREE.SphereGeometry(0.03, 12, 12);
+                const sparkleMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
+
+                const leftEye = new THREE.Mesh(eyeGeo, eyeMat);
+                leftEye.position.set(-0.22, 0.04, 0.55);
+                const leftSparkle = new THREE.Mesh(sparkleGeo, sparkleMat);
+                leftSparkle.position.set(-0.20, 0.07, 0.62);
+
+                const rightEye = new THREE.Mesh(eyeGeo, eyeMat);
+                rightEye.position.set(0.22, 0.04, 0.55);
+                const rightSparkle = new THREE.Mesh(sparkleGeo, sparkleMat);
+                rightSparkle.position.set(0.24, 0.07, 0.62);
+
+                this.headGroup.add(leftEye, leftSparkle, rightEye, rightSparkle);
+
+                // แก้มชมพู
+                const cheekGeo = new THREE.SphereGeometry(0.09, 16, 16);
+                const cheekMat = new THREE.MeshBasicMaterial({ color: 0xfb7185 });
+                const leftCheek = new THREE.Mesh(cheekGeo, cheekMat);
+                leftCheek.scale.set(1.2, 0.7, 0.4);
+                leftCheek.position.set(-0.34, -0.1, 0.5);
+                const rightCheek = new THREE.Mesh(cheekGeo, cheekMat);
+                rightCheek.scale.set(1.2, 0.7, 0.4);
+                rightCheek.position.set(0.34, -0.1, 0.5);
+                this.headGroup.add(leftCheek, rightCheek);
+
+                // รอยยิ้มกว้าง
+                const smileGeo = new THREE.TorusGeometry(0.14, 0.03, 12, 24, Math.PI);
+                const smileMat = new THREE.MeshBasicMaterial({ color: 0xbe123c });
+                const smile = new THREE.Mesh(smileGeo, smileMat);
+                smile.rotation.z = Math.PI;
+                smile.position.set(0, -0.12, 0.58);
+                this.headGroup.add(smile);
+
+                this.customerGroup.add(this.headGroup);
+
+                // แขนขวา (ใช้ขยับตอนวางสินค้าลงสายพาน)
+                this.rightArmGroup = new THREE.Group();
+                this.rightArmGroup.position.set(-0.68, 1.65, 0);
+                const armGeo = new THREE.CylinderGeometry(0.14, 0.13, 0.75, 16);
+                const armMesh = new THREE.Mesh(armGeo, torsoMat);
+                armMesh.position.y = -0.32;
+                const handGeo = new THREE.SphereGeometry(0.16, 16, 16);
+                const handMesh = new THREE.Mesh(handGeo, skinMat);
+                handMesh.position.y = -0.7;
+                this.rightArmGroup.add(armMesh, handMesh);
+                this.customerGroup.add(this.rightArmGroup);
+
+                // แขนซ้าย (ถือตะกร้าช้อปปิ้ง 3D)
+                this.leftArmGroup = new THREE.Group();
+                this.leftArmGroup.position.set(0.68, 1.65, 0);
+                const leftArmMesh = new THREE.Mesh(armGeo, torsoMat);
+                leftArmMesh.position.y = -0.32;
+                const leftHandMesh = new THREE.Mesh(handGeo, skinMat);
+                leftHandMesh.position.y = -0.7;
+                
+                // ตะกร้าสินค้า 3D สีเหลืองสด
+                const basketGeo = new THREE.BoxGeometry(0.55, 0.35, 0.45);
+                const basketMat = new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.4 });
+                const basket = new THREE.Mesh(basketGeo, basketMat);
+                basket.position.set(0, -0.75, 0.25);
+                this.leftArmGroup.add(leftArmMesh, leftHandMesh, basket);
+                this.leftArmGroup.rotation.x = -0.5;
+                this.customerGroup.add(this.leftArmGroup);
+
+                this.currentZ = -4.5;
+                this.customerGroup.position.set(0, 0, this.currentZ);
+                this.scene.add(this.customerGroup);
+            },
+
+            spawnCustomer(shirtColor, hairColor, onArrived) {
+                this.buildCustomerModel(shirtColor, hairColor);
+                this.isWalkingIn = true;
+                this.isWalkingOut = false;
+                this.onArrivedCallback = onArrived;
+            },
+
+            triggerPlaceItemMotion() {
+                this.armReachAnim = 1.0;
+            },
+
+            walkOut(onComplete) {
+                this.isWalkingOut = true;
+                this.onWalkOutCallback = onComplete;
+            },
+
+            animate() {
+                requestAnimationFrame(() => this.animate());
+                const t = this.clock.getElapsedTime();
+
+                if (this.customerGroup) {
+                    // อนิเมชันเดินเข้ามาหาเค้าท์เตอร์
+                    if (this.isWalkingIn) {
+                        this.currentZ += (this.targetZ - this.currentZ) * 0.06;
+                        this.customerGroup.position.z = this.currentZ;
+                        // เดินดุ๊กดิ๊กน่ารัก
+                        this.customerGroup.position.y = Math.abs(Math.sin(t * 10)) * 0.08;
+                        this.customerGroup.rotation.z = Math.sin(t * 10) * 0.04;
+
+                        if (Math.abs(this.targetZ - this.currentZ) < 0.06) {
+                            this.isWalkingIn = false;
+                            this.customerGroup.position.y = 0;
+                            this.customerGroup.rotation.z = 0;
+                            if (this.onArrivedCallback) {
+                                this.onArrivedCallback();
+                                this.onArrivedCallback = null;
+                            }
+                        }
+                    } else if (this.isWalkingOut) {
+                        // เดินออกทางด้านข้างอย่างมีความสุข
+                        this.customerGroup.position.x += 0.08;
+                        this.customerGroup.position.y = Math.abs(Math.sin(t * 12)) * 0.09;
+                        if (this.customerGroup.position.x > 6.5) {
+                            this.isWalkingOut = false;
+                            if (this.onWalkOutCallback) {
+                                this.onWalkOutCallback();
+                                this.onWalkOutCallback = null;
+                            }
+                        }
+                    } else {
+                        // ยืนหายใจและพยักหน้าเบาๆ
+                        this.headGroup.rotation.z = Math.sin(t * 2.2) * 0.05;
+                        this.headGroup.position.y = 2.42 + Math.sin(t * 3) * 0.02;
+                    }
+
+                    // อนิเมชันยื่นแขนวางสินค้าลงบนสายพาน
+                    if (this.armReachAnim > 0) {
+                        this.rightArmGroup.rotation.x = -Math.sin(this.armReachAnim * Math.PI) * 1.15;
+                        this.armReachAnim = Math.max(0, this.armReachAnim - 0.05);
+                    }
+                }
+
+                if (this.renderer && this.scene && this.camera) {
+                    this.renderer.render(this.scene, this.camera);
+                }
+            }
+        };
+
+        /**
+         * ข้อมูลสินค้าในซูเปอร์มาร์เก็ต (ราคาเข้าใจง่ายสำหรับเด็ก ป.3)
+         */
+        const PRODUCTS_DB = [
+            { name: "นมสดกล่อง", emoji: "🥛", price: 25.50 },
+            { name: "ขนมปังนุ่ม", emoji: "🍞", price: 32.00 },
+            { name: "แอปเปิ้ลแดง", emoji: "🍎", price: 18.25 },
+            { name: "น้ำส้มกล่อง", emoji: "🧃", price: 15.50 },
+            { name: "ไข่ไก่สด", emoji: "🥚", price: 65.00 },
+            { name: "บะหมี่ถ้วย", emoji: "🍜", price: 12.25 },
+            { name: "ช็อกโกแลต", emoji: "🍫", price: 45.75 },
+            { name: "น้ำดื่ม", emoji: "💧", price: 10.00 },
+            { name: "มันฝรั่งทอด", emoji: "🥔", price: 20.50 },
+            { name: "ไอศกรีม", emoji: "🍦", price: 28.00 },
+            { name: "ชีสแผ่น", emoji: "🧀", price: 54.50 }
+        ];
+
+        const CUSTOMERS_STYLE = [
+            { name: "พี่ต้นกล้า", shirt: 0x3b82f6, hair: 0x1e293b, greeting: "สวัสดีครับ! พี่เอาของมาวางบนสายพานแล้วนะ" },
+            { name: "น้องมะลิ", shirt: 0xf43f5e, hair: 0x451a03, greeting: "สวัสดีค่ะ ช่วยคิดเงินรายการนี้ให้หนูหน่อยนะคะ" },
+            { name: "คุณลุงใจดี", shirt: 0x10b981, hair: 0xcbd5e1, greeting: "สวัสดีครับหลาน ลุงซื้อของมาฝากเต็มตะกร้าเลย" },
+            { name: "พี่ใบเฟิร์น", shirt: 0xa855f7, hair: 0x78350f, greeting: "สวัสดีค่ะ สแกนสินค้าให้พี่หน่อยนะคะ" }
+        ];
+
+        /**
+         * สถานะหลักของเกม (Game State)
+         */
+        const GameState = {
+            customersServed: 0,
+            totalSales: 0,
+            phase: 'ARRIVING', // 'ARRIVING' | 'PLACING' | 'SCANNING' | 'READY_TOTAL' | 'MAKING_CHANGE'
+            items: [],
+            placedItemsCount: 0,
+            totalAmount: 0,
+            paidAmount: 0,
+            changeDue: 0,
+            changeGiven: 0,
+            changeHistory: []
+        };
+
+        // อ้างอิง DOM Elements
+        const elCounterItems = document.getElementById('counter-items');
+        const elScanProgress = document.getElementById('scan-progress');
+        const elPosTotal = document.getElementById('pos-total');
+        const elPosPaid = document.getElementById('pos-paid');
+        const elPosChangeDue = document.getElementById('pos-change-due');
+        const elBtnCalcTotal = document.getElementById('btn-calc-total');
+        const elInstructionText = document.getElementById('instruction-text');
+        const elStepTotalPanel = document.getElementById('step-total-panel');
+        const elCashDrawerPanel = document.getElementById('cash-drawer-panel');
+        const elCurrentChangeGiven = document.getElementById('current-change-given');
+        const elCustomerNameTag = document.getElementById('customer-name-tag');
+        const elCustomerSpeech = document.getElementById('customer-speech');
+        const elFeedbackBanner = document.getElementById('feedback-banner');
+
+        function showFeedback(message, type = 'success') {
+            elFeedbackBanner.textContent = message;
+            elFeedbackBanner.className = `fixed top-24 left-1/2 -translate-x-1/2 z-50 px-7 py-4 rounded-3xl font-extrabold text-white shadow-2xl transition-all duration-300 text-center text-base sm:text-xl border-4 border-white ${
+                type === 'success' ? 'bg-emerald-600' : type === 'error' ? 'bg-rose-600' : 'bg-amber-600'
+            }`;
+            
+            requestAnimationFrame(() => {
+                elFeedbackBanner.style.opacity = '1';
+                elFeedbackBanner.style.transform = 'translate(-50%, 0) scale(1)';
+            });
+
+            setTimeout(() => {
+                elFeedbackBanner.style.opacity = '0';
+                elFeedbackBanner.style.transform = 'translate(-50%, -10px) scale(0.9)';
+            }, 2400);
+        }
+
+        /**
+         * เริ่มรอบลูกค้าคนใหม่เดินเข้ามา และค่อยๆ วางสินค้าลงบนสายพานทีละชิ้น
+         */
+        function spawnNextCustomer() {
+            const style = CUSTOMERS_STYLE[Math.floor(Math.random() * CUSTOMERS_STYLE.length)];
+            elCustomerNameTag.textContent = style.name;
+            elCustomerSpeech.textContent = "กำลังเดินเข้ามาที่เค้าท์เตอร์ครับ/ค่ะ...";
+
+            // สุ่มสินค้า 2 ถึง 4 ชิ้น (พอดีสำหรับเด็ก ป.3 คิดเลขสนุกๆ)
+            const itemCount = Math.floor(Math.random() * 3) + 2;
+            GameState.items = [];
+            for (let i = 0; i < itemCount; i++) {
+                const prod = PRODUCTS_DB[Math.floor(Math.random() * PRODUCTS_DB.length)];
+                GameState.items.push({
+                    id: i,
+                    ...prod,
+                    placed: false,
+                    scanned: false
+                });
+            }
+
+            GameState.phase = 'ARRIVING';
+            GameState.placedItemsCount = 0;
+            GameState.totalAmount = 0;
+            GameState.paidAmount = 0;
+            GameState.changeDue = 0;
+            GameState.changeGiven = 0;
+            GameState.changeHistory = [];
+
+            elPosTotal.textContent = "0.00";
+            elPosPaid.textContent = "0.00";
+            elPosChangeDue.textContent = "0.00";
+            elCurrentChangeGiven.textContent = "0.00";
+            elCounterItems.innerHTML = '';
+            elScanProgress.textContent = `0/${itemCount} ชิ้น`;
+
+            elStepTotalPanel.classList.remove('hidden');
+            elCashDrawerPanel.classList.add('hidden');
+            elCashDrawerPanel.classList.remove('flex');
+            elBtnCalcTotal.disabled = true;
+            elInstructionText.textContent = "รอลูกค้าเดินมาวางสินค้าบนสายพานก่อนนะ...";
+
+            // สั่งตัวละคร 3D เดินเข้ามา
+            Supermarket3D.spawnCustomer(style.shirt, style.hair, () => {
+                elCustomerSpeech.textContent = style.greeting;
+                placeItemsOneByOne();
+            });
+        }
+
+        /**
+         * ลูกค้า 3D ค่อยๆ หยิบสินค้าจากตะกร้าวางบนสายพานทีละชิ้น
+         */
+        function placeItemsOneByOne() {
+            GameState.phase = 'PLACING';
+            let idx = 0;
+
+            const interval = setInterval(() => {
+                if (idx >= GameState.items.length) {
+                    clearInterval(interval);
+                    GameState.phase = 'SCANNING';
+                    elInstructionText.textContent = "วางครบแล้ว! จีบนิ้วหรือแตะที่สินค้าเพื่อสแกนเลย!";
+                    return;
+                }
+
+                GameState.items[idx].placed = true;
+                GameState.placedItemsCount++;
+                Supermarket3D.triggerPlaceItemMotion();
+                SoundFX.playPlaceItem();
+                renderCounterItems();
+                idx++;
+            }, 550);
+        }
+
+        /**
+         * วาดรายการสินค้าที่ลูกค้าวางลงบนสายพานแล้ว
+         */
+        function renderCounterItems() {
+            elCounterItems.innerHTML = '';
+            let scannedCount = 0;
+
+            GameState.items.forEach((item) => {
+                if (!item.placed) return;
+                if (item.scanned) scannedCount++;
+
+                const btn = document.createElement('button');
+                btn.className = `interactive-target item-pop w-full p-2.5 rounded-2xl border-3 flex flex-col items-center justify-center transition relative ${
+                    item.scanned 
+                        ? 'bg-emerald-100 border-emerald-500 shadow-inner' 
+                        : 'bg-white hover:bg-amber-50 border-amber-400 shadow-lg'
+                }`;
+                btn.innerHTML = `
+                    <span class="text-4xl sm:text-5xl mb-1 drop-shadow">${item.emoji}</span>
+                    <span class="text-xs sm:text-sm font-extrabold truncate w-full text-center text-slate-800">${item.name}</span>
+                    <span class="text-sm sm:text-base font-extrabold text-rose-600">฿${item.price.toFixed(2)}</span>
+                    ${item.scanned ? '<span class="absolute top-1.5 right-1.5 text-sm bg-emerald-500 text-white font-extrabold rounded-full w-6 h-6 flex items-center justify-center shadow">✓</span>' : ''}
+                `;
+                btn.onclick = () => scanItem(item.id);
+                elCounterItems.appendChild(btn);
+            });
+
+            elScanProgress.textContent = `${scannedCount}/${GameState.items.length} ชิ้น`;
+
+            if (scannedCount === GameState.items.length && (GameState.phase === 'SCANNING' || GameState.phase === 'PLACING')) {
+                GameState.phase = 'READY_TOTAL';
+                elBtnCalcTotal.disabled = false;
+                elInstructionText.textContent = "สแกนครบทุกชิ้นแล้ว! กดปุ่มสีเขียวเพื่อรวมราคาเลย!";
+            }
+        }
+
+        /**
+         * สแกนสินค้าทีละชิ้น
+         */
+        function scanItem(id) {
+            if (GameState.phase !== 'SCANNING' && GameState.phase !== 'PLACING') return;
+            const item = GameState.items.find(i => i.id === id);
+            if (!item || !item.placed || item.scanned) return;
+
+            item.scanned = true;
+            GameState.totalAmount = Number((GameState.totalAmount + item.price).toFixed(2));
+            elPosTotal.textContent = GameState.totalAmount.toFixed(2);
+            SoundFX.playBeep();
+            renderCounterItems();
+        }
+
+        /**
+         * กดรวมราคาสินค้า -> ลูกค้ายื่นเงินให้
+         */
+        elBtnCalcTotal.addEventListener('click', () => {
+            if (GameState.phase !== 'READY_TOTAL') return;
+
+            SoundFX.playCashRegister();
+            Supermarket3D.triggerPlaceItemMotion();
+            GameState.phase = 'MAKING_CHANGE';
+
+            const total = GameState.totalAmount;
+            let paid = 0;
+            if (total <= 20) paid = 20;
+            else if (total <= 50) paid = 50;
+            else if (total <= 100) paid = 100;
+            else if (total <= 500) paid = Math.ceil(total / 100) * 100;
+            else paid = 1000;
+
+            if (paid < 500 && Math.random() > 0.6) {
+                paid = paid === 100 ? 500 : 1000;
+            }
+
+            GameState.paidAmount = paid;
+            GameState.changeDue = Number((paid - total).toFixed(2));
+            GameState.changeGiven = 0;
+            GameState.changeHistory = [];
+
+            elPosPaid.textContent = GameState.paidAmount.toFixed(2);
+            elPosChangeDue.textContent = GameState.changeDue.toFixed(2);
+            elCurrentChangeGiven.textContent = "0.00";
+
+            elCustomerSpeech.textContent = `ทั้งหมด ฿${total.toFixed(2)} นี่เงิน ฿${paid.toFixed(2)} ครับ/ค่ะ`;
+
+            elStepTotalPanel.classList.add('hidden');
+            elCashDrawerPanel.classList.remove('hidden');
+            elCashDrawerPanel.classList.add('flex');
+        });
+
+        /**
+         * ผู้เล่นกดหยิบธนบัตรหรือเหรียญ
+         */
+        document.querySelectorAll('.cash-btn').forEach(btn => {
+            btn.addEventListener('click', () => {
+                if (GameState.phase !== 'MAKING_CHANGE') return;
+                const val = parseFloat(btn.getAttribute('data-val'));
+                const label = btn.getAttribute('data-label');
+
+                GameState.changeHistory.push({ val, label });
+                GameState.changeGiven = Number((GameState.changeGiven + val).toFixed(2));
+                elCurrentChangeGiven.textContent = GameState.changeGiven.toFixed(2);
+                SoundFX.playCoin();
+
+                // แจ้งเตือนทันทีหากหยิบเงินทอนเกินยอดที่ต้องทอน
+                if (GameState.changeGiven > GameState.changeDue + 0.001) {
+                    const over = (GameState.changeGiven - GameState.changeDue).toFixed(2);
+                    showFeedback(`⚠️ เงินทอนเกินมา ฿${over} กดปุ่ม "ยกเลิกใบ/เหรียญล่าสุด" นะ!`, 'warn');
+                }
+            });
+        });
+
+        /**
+         * ยกเลิกเหรียญหรือธนบัตรล่าสุด
+         */
+        document.getElementById('btn-undo-change').addEventListener('click', () => {
+            if (GameState.phase !== 'MAKING_CHANGE') return;
+            if (GameState.changeHistory.length === 0) {
+                showFeedback("ยังไม่มีเงินทอนให้ยกเลิกครับ", "warn");
+                return;
+            }
+
+            const lastItem = GameState.changeHistory.pop();
+            GameState.changeGiven = Number(Math.max(0, GameState.changeGiven - lastItem.val).toFixed(2));
+            elCurrentChangeGiven.textContent = GameState.changeGiven.toFixed(2);
+            SoundFX.playUndo();
+            showFeedback(`↩️ เอา ${lastItem.label} ออกแล้ว`, 'warn');
+        });
+
+        /**
+         * ล้างจำนวนเงินทอนทั้งหมด
+         */
+        document.getElementById('btn-clear-change').addEventListener('click', () => {
+            if (GameState.phase !== 'MAKING_CHANGE') return;
+            GameState.changeGiven = 0;
+            GameState.changeHistory = [];
+            elCurrentChangeGiven.textContent = "0.00";
+            SoundFX.playUndo();
+        });
+
+        /**
+         * ยืนยันความถูกต้องของเงินทอน
+         */
+        document.getElementById('btn-confirm-change').addEventListener('click', () => {
+            if (GameState.phase !== 'MAKING_CHANGE') return;
+
+            const diff = Math.abs(GameState.changeGiven - GameState.changeDue);
+            if (diff < 0.001) {
+                SoundFX.playSuccess();
+                GameState.customersServed++;
+                GameState.totalSales = Number((GameState.totalSales + GameState.totalAmount).toFixed(2));
+
+                document.getElementById('score-customers').textContent = GameState.customersServed;
+                document.getElementById('score-sales').textContent = GameState.totalSales.toFixed(2);
+
+                elCustomerSpeech.textContent = "เก่งมากเลย! เงินทอนครบพอดี ขอบคุณครับ/ค่ะ 😊🎉";
+                showFeedback(`🎉 เยี่ยมมาก! ทอนเงินถูกต้องเป๊ะ (฿${GameState.changeDue.toFixed(2)})`, 'success');
+
+                GameState.phase = 'TRANSITION';
+                Supermarket3D.walkOut(() => {
+                    spawnNextCustomer();
+                });
+            } else if (GameState.changeGiven < GameState.changeDue) {
+                SoundFX.playError();
+                const missing = (GameState.changeDue - GameState.changeGiven).toFixed(2);
+                showFeedback(`⚠️ เงินทอนยังไม่ครบ! ขาดอีก ฿${missing}`, 'error');
+            } else {
+                SoundFX.playError();
+                const over = (GameState.changeGiven - GameState.changeDue).toFixed(2);
+                showFeedback(`⚠️ เงินทอนเกินมา ฿${over} กดปุ่ม "ยกเลิกใบ/เหรียญล่าสุด"`, 'error');
+            }
+        });
+
+        /**
+         * ระบบตรวจจับการเคลื่อนไหวของมือ (AR Hand Tracking via MediaPipe Hands)
+         */
+        const videoElement = document.getElementById('camera-feed');
+        const canvasElement = document.getElementById('hand-canvas');
+        const canvasCtx = canvasElement.getContext('2d');
+        const virtualCursor = document.getElementById('virtual-hand-cursor');
+        const handStatusText = document.getElementById('hand-status-text');
+        const handDot = document.getElementById('hand-dot');
+
+        let lastHoveredElement = null;
+        let lockedTargetElement = null;
+        let lockedPosition = null;
+        let isPinchingState = false;
+        let pinchCooldown = false;
+        // ตัวแปรสำหรับทำให้พิกัดมือเสถียร (Adaptive Smoothing + Deadzone + Target Lock)
+        let smoothX = null;
+        let smoothY = null;
+        let pinchConfirmFrames = 0;
+
+        function resizeCanvas() {
+            canvasElement.width = window.innerWidth;
+            canvasElement.height = window.innerHeight;
+        }
+        window.addEventListener('resize', resizeCanvas);
+        resizeCanvas();
+
+        function findNearestInteractiveTarget(x, y, snapRadius = 18) {
+            virtualCursor.style.display = 'none';
+            const elemBelow = document.elementFromPoint(x, y);
+            virtualCursor.style.display = 'flex';
+
+            const directTarget = elemBelow ? elemBelow.closest('.interactive-target') : null;
+            if (directTarget && !directTarget.disabled) {
+                const rect = directTarget.getBoundingClientRect();
+                return {
+                    target: directTarget,
+                    snapX: rect.left + rect.width / 2,
+                    snapY: rect.top + rect.height / 2,
+                    isDirect: true
+                };
+            }
+
+            // ระบบ Magnetic Snap ระยะสั้น (18px) ช่วยเฉพาะขอบปุ่มเล็กๆ ไม่ดูดข้ามไปปุ่มข้างเคียง
+            const targets = document.querySelectorAll('.interactive-target:not([disabled])');
+            let closest = null;
+            let minDist = snapRadius;
+
+            targets.forEach(el => {
+                const rect = el.getBoundingClientRect();
+                if (rect.width === 0 || rect.height === 0) return;
+                const clampedX = Math.max(rect.left, Math.min(x, rect.right));
+                const clampedY = Math.max(rect.top, Math.min(y, rect.bottom));
+                const d = Math.hypot(x - clampedX, y - clampedY);
+                if (d < minDist) {
+                    minDist = d;
+                    closest = {
+                        target: el,
+                        snapX: rect.left + rect.width / 2,
+                        snapY: rect.top + rect.height / 2,
+                        isDirect: false
+                    };
+                }
+            });
+
+            return closest || { target: null, snapX: x, snapY: y, isDirect: false };
+        }
+
+        function handleHandInteraction(normX, normY, isPinching, isPrePinching) {
+            const rawScreenX = (1 - normX) * window.innerWidth;
+            const rawScreenY = normY * window.innerHeight;
+
+            // Adaptive Smoothing + Deadzone: ถ้านิ่งๆ จะไม่ขยับเลย ป้องกันมือสั่นไหลไปปุ่มอื่น
+            if (smoothX === null || smoothY === null) {
+                smoothX = rawScreenX;
+                smoothY = rawScreenY;
+            } else {
+                const moveDist = Math.hypot(rawScreenX - smoothX, rawScreenY - smoothY);
+                if (moveDist > 3.5) { // Deadzone 3.5px ตัดการสั่นเล็กน้อยทิ้งทั้งหมด
+                    const baseAlpha = isPinching ? 0.08 : (isPrePinching ? 0.16 : 0.35);
+                    const speedBoost = Math.min(0.25, moveDist / 450);
+                    const alpha = Math.min(0.6, baseAlpha + speedBoost);
+                    smoothX += (rawScreenX - smoothX) * alpha;
+                    smoothY += (rawScreenY - smoothY) * alpha;
+                }
+            }
+
+            // ล็อกเป้าหมายทันทีเมื่อเริ่มจีบนิ้ว ป้องกันนิ้วไถลไปโดนปุ่มอื่นตอนกด
+            if ((isPrePinching || isPinching) && !lockedTargetElement && lastHoveredElement && !lastHoveredElement.disabled) {
+                lockedTargetElement = lastHoveredElement;
+                const rect = lockedTargetElement.getBoundingClientRect();
+                lockedPosition = {
+                    x: rect.left + rect.width / 2,
+                    y: rect.top + rect.height / 2
+                };
+            } else if (!isPrePinching && !isPinching) {
+                lockedTargetElement = null;
+                lockedPosition = null;
+            }
+
+            let targetBtn = null;
+            let displayX = smoothX;
+            let displayY = smoothY;
+
+            if (lockedTargetElement && document.body.contains(lockedTargetElement) && !lockedTargetElement.disabled) {
+                targetBtn = lockedTargetElement;
+                displayX = lockedPosition.x;
+                displayY = lockedPosition.y;
+            } else {
+                const found = findNearestInteractiveTarget(smoothX, smoothY, 18);
+                targetBtn = found.target;
+                if (targetBtn) {
+                    const pull = found.isDirect ? 0.25 : 0.45;
+                    displayX = smoothX * (1 - pull) + found.snapX * pull;
+                    displayY = smoothY * (1 - pull) + found.snapY * pull;
+                }
+            }
+
+            virtualCursor.style.display = 'flex';
+            virtualCursor.style.left = `${displayX}px`;
+            virtualCursor.style.top = `${displayY}px`;
+
+            if (isPinching) {
+                virtualCursor.classList.add('pinching');
+            } else {
+                virtualCursor.classList.remove('pinching');
+            }
+
+            if (lastHoveredElement && lastHoveredElement !== targetBtn) {
+                lastHoveredElement.classList.remove('hand-hovered');
+            }
+
+            if (targetBtn && !targetBtn.disabled) {
+                targetBtn.classList.add('hand-hovered');
+                lastHoveredElement = targetBtn;
+
+                if (isPinching && !isPinchingState && !pinchCooldown) {
+                    targetBtn.click();
+                    pinchCooldown = true;
+                    setTimeout(() => { pinchCooldown = false; }, 480);
+                }
+            } else {
+                lastHoveredElement = null;
+            }
+
+            isPinchingState = isPinching;
+        }
+
+        function onHandsResults(results) {
+            canvasCtx.save();
+            canvasCtx.clearRect(0, 0, canvasElement.width, canvasElement.height);
+
+            if (results.multiHandLandmarks && results.multiHandLandmarks.length > 0) {
+                handStatusText.textContent = "เห็นมือแล้ว! จีบนิ้วโป้ง+ชี้เพื่อกด";
+                handDot.className = "w-3 h-3 rounded-full bg-emerald-500";
+
+                const landmarks = results.multiHandLandmarks[0];
+
+                // วาดเส้นเชื่อมนิ้วมือให้เด็กเห็นชัดเจน
+                canvasCtx.strokeStyle = "rgba(56, 189, 248, 0.75)";
+                canvasCtx.lineWidth = 3;
+                const connections = [[0,1],[1,2],[2,3],[3,4],[0,5],[5,6],[6,7],[7,8],[5,9],[9,10],[10,11],[11,12],[9,13],[13,14],[14,15],[15,16],[13,17],[17,18],[18,19],[19,20],[0,17]];
+                connections.forEach(([i, j]) => {
+                    canvasCtx.beginPath();
+                    canvasCtx.moveTo((1 - landmarks[i].x) * canvasElement.width, landmarks[i].y * canvasElement.height);
+                    canvasCtx.lineTo((1 - landmarks[j].x) * canvasElement.width, landmarks[j].y * canvasElement.height);
+                    canvasCtx.stroke();
+                });
+
+                canvasCtx.fillStyle = "#facc15";
+                landmarks.forEach(pt => {
+                    const x = (1 - pt.x) * canvasElement.width;
+                    const y = pt.y * canvasElement.height;
+                    canvasCtx.beginPath();
+                    canvasCtx.arc(x, y, 5, 0, 2 * Math.PI);
+                    canvasCtx.fill();
+                });
+
+                const indexTip = landmarks[8];
+                const indexMcp = landmarks[5];
+                const thumbTip = landmarks[4];
+                const wrist = landmarks[0];
+                const middleBase = landmarks[9];
+
+                // คำนวณสัดส่วนเทียบกับขนาดฝ่ามือจริง (ไม่ว่าจะอยู่ใกล้หรือไกลกล้องก็แม่นยำเท่ากัน)
+                const palmSize = Math.max(0.05, Math.hypot(middleBase.x - wrist.x, middleBase.y - wrist.y));
+                const pinchDist = Math.hypot(indexTip.x - thumbTip.x, indexTip.y - thumbTip.y);
+                const pinchRatio = pinchDist / palmSize;
+
+                // ตรวจจับจังหวะกำลังเริ่มงอนิ้วเข้ามาจีบ (Pre-pinch) เพื่อล็อกปุ่มก่อนนิ้วสัมผัสกัน
+                const isPrePinching = pinchRatio < 0.48;
+
+                // ใช้ Hysteresis + Debounce 3 เฟรม ป้องกันการกดลั่นหรือหลุดกลางคัน
+                const pinchThreshold = isPinchingState ? 0.42 : 0.30;
+                if (pinchRatio < pinchThreshold) {
+                    pinchConfirmFrames = Math.min(4, pinchConfirmFrames + 1);
+                } else {
+                    pinchConfirmFrames = Math.max(0, pinchConfirmFrames - 1);
+                }
+                const stablePinching = pinchConfirmFrames >= 3;
+
+                // อ้างอิงตำแหน่งชี้จากข้อนิ้วชี้ผสมปลายนิ้ว เพื่อไม่ให้เคอร์เซอร์กระชากลงล่างเวลาหุบนิ้วโป้งเข้าหา
+                const cursorX = indexTip.x * 0.72 + indexMcp.x * 0.28;
+                const cursorY = indexTip.y * 0.72 + indexMcp.y * 0.28;
+
+                handleHandInteraction(cursorX, cursorY, stablePinching, isPrePinching);
+            } else {
+                smoothX = null;
+                smoothY = null;
+                lockedTargetElement = null;
+                lockedPosition = null;
+                pinchConfirmFrames = 0;
+                isPinchingState = false;
+                virtualCursor.style.display = 'none';
+                handStatusText.textContent = "ยกมือขึ้นหน้ากล้องเลยนะ";
+                handDot.className = "w-3 h-3 rounded-full bg-amber-400 animate-pulse";
+                if (lastHoveredElement) {
+                    lastHoveredElement.classList.remove('hand-hovered');
+                    lastHoveredElement = null;
+                }
+            }
+            canvasCtx.restore();
+        }
+
+        async function startARCamera() {
+            try {
+                handStatusText.textContent = "กำลังเปิดกล้อง AR...";
+                const hands = new Hands({
+                    locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`
+                });
+
+                hands.setOptions({
+                    maxNumHands: 1,
+                    modelComplexity: 1,
+                    minDetectionConfidence: 0.65,
+                    minTrackingConfidence: 0.65
+                });
+
+                hands.onResults(onHandsResults);
+
+                const camera = new Camera(videoElement, {
+                    onFrame: async () => {
+                        await hands.send({ image: videoElement });
+                    },
+                    width: 1280,
+                    height: 720
+                });
+
+                await camera.start();
+            } catch (err) {
+                console.warn("ไม่สามารถเข้าถึงกล้องได้ เปลี่ยนเป็นโหมดสัมผัส:", err);
+                handStatusText.textContent = "โหมดแตะหน้าจอ (ไม่พบกล้อง)";
+                handDot.className = "w-3 h-3 rounded-full bg-sky-500";
+                showFeedback("แตะที่หน้าจอหรือใช้เมาส์คลิกเล่นได้เลย!", "warn");
+            }
+        }
+
+        window.onload = () => {
+            Supermarket3D.init();
+            Supermarket3D.animate();
+        };
+
+        document.getElementById('btn-start-ar').addEventListener('click', () => {
+            SoundFX.init();
+            document.getElementById('start-modal').style.display = 'none';
+            spawnNextCustomer();
+            startARCamera();
+        });
+
+        document.getElementById('btn-start-sim').addEventListener('click', () => {
+            SoundFX.init();
+            document.getElementById('start-modal').style.display = 'none';
+            handStatusText.textContent = "โหมดแตะหน้าจอ / คลิก";
+            handDot.className = "w-3 h-3 rounded-full bg-sky-500";
+            spawnNextCustomer();
+        });
+    </script>
+</body>
+</html>
